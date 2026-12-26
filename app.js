@@ -1,5 +1,10 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
+  getAuth,
+  signInAnonymously,
+  onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {
   getDatabase,
   ref,
   set,
@@ -22,365 +27,290 @@ const firebaseConfig = {
 const STORAGE_KEY = "quickid_current_user";
 
 const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
 const db = getDatabase(app);
 
-// Elements
-const signinScreen = document.getElementById("signin-screen");
-const userNameInput = document.getElementById("user-name");
-const userCountryInput = document.getElementById("user-country");
-const signinBtn = document.getElementById("signin-btn");
-const returningIdInput = document.getElementById("returning-id-input");
-const resumeIdBtn = document.getElementById("resume-id-btn");
-const signinError = document.getElementById("signin-error");
-
-const idModal = document.getElementById("id-modal");
-const generatedIdDisplay = document.getElementById("generated-id-display");
-const copyIdBtn = document.getElementById("copy-id-btn");
-const continueBtn = document.getElementById("continue-btn");
-
-const appScreen = document.getElementById("app-screen");
-const loggedInBadge = document.getElementById("logged-in-badge");
-const switchUserBtn = document.getElementById("switch-user-btn");
-const myIdInput = document.getElementById("my-id-input");
-const receiverIdInput = document.getElementById("receiver-id-input");
-const messageInput = document.getElementById("message-input");
-const sendBtn = document.getElementById("send-btn");
-const sendStatus = document.getElementById("send-status");
-
-const toggleInboxBtn = document.getElementById("toggle-inbox-btn");
-const inboxPanel = document.getElementById("inbox-panel");
-const tabInboxBtn = document.getElementById("tab-inbox-btn");
-const tabSentBtn = document.getElementById("tab-sent-btn");
-const inboxHeading = document.getElementById("inbox-heading");
-const sendersList = document.getElementById("senders-list");
-const messageViewer = document.getElementById("message-viewer");
-const viewerSenderTitle = document.getElementById("viewer-sender-title");
-const viewerMessages = document.getElementById("viewer-messages");
-const closeViewerBtn = document.getElementById("close-viewer-btn");
-
 let currentUser = null;
-let activeTab = "inbox";
-let groupedInbox = {};
-let groupedSent = {};
-let stopInboxListener = null;
-let stopSentListener = null;
+let currentAuthUser = null;
+let inboxUnsub = null;
+let sentUnsub = null;
 
-function randomCandidateId() {
-  return `ID-${Math.floor(1000 + Math.random() * 9000)}`;
+function generateId() {
+  const num = Math.floor(1000 + Math.random() * 9000);
+  return `ID-${num}`;
 }
 
-async function generateUniqueUserId() {
-  for (let i = 0; i < 10; i++) {
-    const candidate = randomCandidateId();
-    const snap = await get(ref(db, `users/${candidate}`));
-    if (!snap.exists()) return candidate;
+async function ensureAnonymousAuth() {
+  if (auth.currentUser) {
+    currentAuthUser = auth.currentUser;
+    return auth.currentUser;
   }
-  return `ID-${Date.now().toString().slice(-5)}`;
+  const cred = await signInAnonymously(auth);
+  currentAuthUser = cred.user;
+  return cred.user;
 }
 
-function enterMessenger(user) {
-  currentUser = user;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
-
-  idModal.classList.add("hidden");
-  signinScreen.classList.add("hidden");
-  appScreen.classList.remove("hidden");
-
-  myIdInput.value = user.id;
-  loggedInBadge.textContent = `${user.name} (${user.id})`;
-
-  if (stopInboxListener) stopInboxListener();
-  if (stopSentListener) stopSentListener();
-
-  stopInboxListener = listenForIncomingMessages(user.id);
-  stopSentListener = listenForSentMessages(user.id);
+function showStatus(el, msg, isError = false) {
+  if (!el) return;
+  el.textContent = msg;
+  el.style.color = isError ? "#e11d48" : "#0f766e";
 }
 
-// Auto-resume saved ID when reopening the browser/laptop
-(async function autoResumeSession() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
-    const saved = JSON.parse(raw);
-    if (!saved || !saved.id) return;
+function detachListeners() {
+  if (typeof inboxUnsub === "function") inboxUnsub();
+  if (typeof sentUnsub === "function") sentUnsub();
+  inboxUnsub = null;
+  sentUnsub = null;
+}
 
-    const snap = await get(ref(db, `users/${saved.id}`));
-    if (snap.exists()) {
-      const dbUser = snap.val();
-      enterMessenger({
-        id: saved.id,
-        name: dbUser.name || saved.name || "User",
-        country: dbUser.country || saved.country || ""
-      });
-    } else {
-      localStorage.removeItem(STORAGE_KEY);
-    }
-  } catch (err) {
-    console.error("Auto-resume failed:", err);
+function renderMessages(container, snapshotVal, emptyText, isSent = false) {
+  if (!container) return;
+  container.innerHTML = "";
+
+  if (!snapshotVal) {
+    container.innerHTML = `<p class="empty">${emptyText}</p>`;
+    return;
   }
-})();
 
-// 1A. SIGN IN (NEW ID)
-signinBtn.addEventListener("click", async () => {
-  const name = userNameInput.value.trim();
-  const country = userCountryInput.value.trim();
+  const items = Object.entries(snapshotVal)
+    .map(([key, val]) => ({ id: key, ...val }))
+    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+  for (const item of items) {
+    const card = document.createElement("div");
+    card.className = "msg-card";
+    const peerLabel = isSent
+      ? `To: ${item.toName || ""} (${item.toId || ""})`
+      : `From: ${item.fromName || ""} (${item.fromId || ""})`;
+    const timeStr = item.timestamp
+      ? new Date(item.timestamp).toLocaleString()
+      : "";
+
+    card.innerHTML = `
+      <div class="msg-meta">
+        <strong>${peerLabel}</strong>
+        <span>${timeStr}</span>
+      </div>
+      <div class="msg-body">${escapeHtml(item.text || "")}</div>
+    `;
+    container.appendChild(card);
+  }
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function attachMailboxes(userId) {
+  detachListeners();
+
+  const inboxEl = document.getElementById("inboxList");
+  const sentEl = document.getElementById("sentList");
+
+  const inboxRef = ref(db, `messages/${userId}`);
+  const sentRef = ref(db, `sentMessages/${userId}`);
+
+  inboxUnsub = onValue(inboxRef, (snap) => {
+    renderMessages(inboxEl, snap.val(), "No messages in your inbox yet.", false);
+  });
+
+  sentUnsub = onValue(sentRef, (snap) => {
+    renderMessages(sentEl, snap.val(), "No sent messages yet.", true);
+  });
+}
+
+function enterApp(profile) {
+  currentUser = profile;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+
+  const authView = document.getElementById("authView");
+  const appView = document.getElementById("appView");
+  if (authView) authView.classList.add("hidden");
+  if (appView) appView.classList.remove("hidden");
+
+  const badge = document.getElementById("currentUserBadge");
+  if (badge) {
+    badge.textContent = `${profile.name} · ${profile.id} (${profile.country})`;
+  }
+
+  attachMailboxes(profile.id);
+}
+
+async function handleCreateId(e) {
+  e.preventDefault();
+  const statusEl = document.getElementById("authStatus");
+  const name = document.getElementById("createName")?.value.trim();
+  const country = document.getElementById("createCountry")?.value.trim();
 
   if (!name || !country) {
-    signinError.textContent = "Please enter both your name and country.";
+    showStatus(statusEl, "Enter both your name and country.", true);
     return;
   }
 
-  signinError.textContent = "Connecting...";
-  signinBtn.disabled = true;
-
   try {
-    const newId = await generateUniqueUserId();
-    const userObj = { id: newId, name, country };
+    showStatus(statusEl, "Authenticating device...");
+    const authUser = await ensureAnonymousAuth();
 
-    await set(ref(db, `users/${newId}`), {
-      id: newId,
+    let id = generateId();
+    for (let i = 0; i < 10; i++) {
+      const existing = await get(ref(db, `users/${id}`));
+      if (!existing.exists()) break;
+      id = generateId();
+    }
+
+    const profile = {
+      id,
       name,
       country,
-      createdAt: Date.now()
-    });
+      createdAt: Date.now(),
+      uid: authUser.uid
+    };
 
-    currentUser = userObj;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(userObj));
-    generatedIdDisplay.textContent = newId;
-    idModal.classList.remove("hidden");
-    signinError.textContent = "";
+    await set(ref(db, `users/${id}`), profile);
+    showStatus(statusEl, `Created ${id} and locked to this device.`);
+    enterApp(profile);
   } catch (err) {
-    signinError.textContent = `Sign-in failed: ${err.code || err.message || err}`;
-    console.error(err);
-  } finally {
-    signinBtn.disabled = false;
+    showStatus(statusEl, `Could not create ID: ${err.message}`, true);
   }
-});
+}
 
-// 1B. CONTINUE WITH EXISTING SAVED ID
-resumeIdBtn.addEventListener("click", async () => {
-  const existingId = returningIdInput.value.trim().toUpperCase();
-  if (!existingId) {
-    signinError.textContent = "Enter your existing ID (e.g. ID-4821).";
+async function handleLoginId(e) {
+  e.preventDefault();
+  const statusEl = document.getElementById("authStatus");
+  const rawId = document.getElementById("loginId")?.value.trim().toUpperCase();
+
+  if (!rawId) {
+    showStatus(statusEl, "Enter your ID (e.g., ID-1234).", true);
     return;
   }
 
-  signinError.textContent = "Checking ID...";
-  resumeIdBtn.disabled = true;
-
   try {
-    const snap = await get(ref(db, `users/${existingId}`));
+    showStatus(statusEl, "Checking device lock...");
+    const authUser = await ensureAnonymousAuth();
+    const snap = await get(ref(db, `users/${rawId}`));
+
     if (!snap.exists()) {
-      signinError.textContent = `No account found for ${existingId}.`;
+      showStatus(statusEl, "ID not found.", true);
       return;
     }
 
-    const dbUser = snap.val();
-    signinError.textContent = "";
-    enterMessenger({
-      id: existingId,
-      name: dbUser.name || "User",
-      country: dbUser.country || ""
-    });
+    const profile = snap.val();
+    if (!profile.uid) {
+      showStatus(
+        statusEl,
+        "This legacy ID has no device lock. Create a new ID to use strict UID lock.",
+        true
+      );
+      return;
+    }
+
+    if (profile.uid !== authUser.uid) {
+      showStatus(statusEl, "This ID is locked to another device/browser.", true);
+      return;
+    }
+
+    enterApp(profile);
   } catch (err) {
-    signinError.textContent = `Could not verify ID: ${err.code || err.message || err}`;
-    console.error(err);
-  } finally {
-    resumeIdBtn.disabled = false;
+    showStatus(statusEl, `Sign-in failed: ${err.message}`, true);
   }
-});
+}
 
-// Change ID / Sign out of current session (keeps ID in Firebase)
-switchUserBtn.addEventListener("click", () => {
-  localStorage.removeItem(STORAGE_KEY);
-  currentUser = null;
-  if (stopInboxListener) stopInboxListener();
-  if (stopSentListener) stopSentListener();
-  appScreen.classList.add("hidden");
-  signinScreen.classList.remove("hidden");
-  signinError.textContent = "";
-});
+async function handleSendMessage(e) {
+  e.preventDefault();
+  const statusEl = document.getElementById("sendStatus");
+  const toId = document.getElementById("recipientId")?.value.trim().toUpperCase();
+  const text = document.getElementById("messageText")?.value.trim();
 
-// Copy ID button
-copyIdBtn.addEventListener("click", async () => {
-  const text = generatedIdDisplay.textContent;
-  try {
-    await navigator.clipboard.writeText(text);
-    copyIdBtn.textContent = "Copied!";
-  } catch {
-    copyIdBtn.textContent = "Select & copy ID";
-  }
-  setTimeout(() => (copyIdBtn.textContent = "Copy ID"), 1500);
-});
-
-// Continue to main screen
-continueBtn.addEventListener("click", () => {
   if (!currentUser) return;
-  enterMessenger(currentUser);
-});
-
-// 2. SEND MESSAGE
-sendBtn.addEventListener("click", async () => {
-  const myId = myIdInput.value.trim().toUpperCase();
-  const receiverId = receiverIdInput.value.trim().toUpperCase();
-  const text = messageInput.value.trim();
-
-  if (!myId || !receiverId || !text) {
-    sendStatus.style.color = "#f87171";
-    sendStatus.textContent = "Please fill in Your ID, Receiver's ID, and Message.";
+  if (!toId || !text) {
+    showStatus(statusEl, "Enter a recipient ID and message.", true);
     return;
   }
 
   try {
-    let senderName = currentUser ? currentUser.name : "Unknown";
-    const senderSnap = await get(ref(db, `users/${myId}`));
-    if (senderSnap.exists()) senderName = senderSnap.val().name;
+    await ensureAnonymousAuth();
+    const recipientSnap = await get(ref(db, `users/${toId}`));
+    if (!recipientSnap.exists()) {
+      showStatus(statusEl, `Recipient ${toId} does not exist.`, true);
+      return;
+    }
 
-    let receiverName = "Unknown";
-    const receiverSnap = await get(ref(db, `users/${receiverId}`));
-    if (receiverSnap.exists()) receiverName = receiverSnap.val().name;
-
+    const recipient = recipientSnap.val();
+    const timestamp = Date.now();
     const payload = {
-      senderId: myId,
-      senderName,
-      receiverId,
-      receiverName,
+      fromId: currentUser.id,
+      fromName: currentUser.name,
+      toId,
+      toName: recipient.name,
       text,
-      timestamp: Date.now()
+      timestamp
     };
 
-    await push(ref(db, `messages/${receiverId}`), payload);
-    await push(ref(db, `sentMessages/${myId}`), payload);
+    const inboxMsgRef = push(ref(db, `messages/${toId}`));
+    await set(inboxMsgRef, payload);
 
-    messageInput.value = "";
-    sendStatus.style.color = "#4ade80";
-    sendStatus.textContent = `Message sent to ${receiverId}!`;
+    await set(ref(db, `sentMessages/${currentUser.id}/${inboxMsgRef.key}`), payload);
+
+    document.getElementById("messageText").value = "";
+    showStatus(statusEl, `Sent to ${toId}.`);
   } catch (err) {
-    sendStatus.style.color = "#f87171";
-    sendStatus.textContent = "Failed to send message.";
-    console.error(err);
+    showStatus(statusEl, `Send failed: ${err.message}`, true);
   }
-});
+}
 
-// 3. LISTENERS
-function listenForIncomingMessages(myId) {
-  const dbRef = ref(db, `messages/${myId}`);
-  return onValue(dbRef, (snapshot) => {
-    groupedInbox = {};
-    if (snapshot.exists()) {
-      snapshot.forEach((child) => {
-        const msg = child.val();
-        const sid = msg.senderId || "UNKNOWN";
-        if (!groupedInbox[sid]) {
-          groupedInbox[sid] = { name: msg.senderName || "Unknown", messages: [] };
-        }
-        groupedInbox[sid].messages.push(msg);
-      });
-    }
-    if (activeTab === "inbox") renderPeerList();
+function handleLogout() {
+  detachListeners();
+  currentUser = null;
+  localStorage.removeItem(STORAGE_KEY);
+  document.getElementById("appView")?.classList.add("hidden");
+  document.getElementById("authView")?.classList.remove("hidden");
+}
+
+function setupTabs() {
+  const inboxTab = document.getElementById("inboxTab");
+  const sentTab = document.getElementById("sentTab");
+  const inboxList = document.getElementById("inboxList");
+  const sentList = document.getElementById("sentList");
+
+  inboxTab?.addEventListener("click", () => {
+    inboxTab.classList.add("active");
+    sentTab?.classList.remove("active");
+    inboxList?.classList.remove("hidden");
+    sentList?.classList.add("hidden");
+  });
+
+  sentTab?.addEventListener("click", () => {
+    sentTab.classList.add("active");
+    inboxTab?.classList.remove("active");
+    sentList?.classList.remove("hidden");
+    inboxList?.classList.add("hidden");
   });
 }
 
-function listenForSentMessages(myId) {
-  const dbRef = ref(db, `sentMessages/${myId}`);
-  return onValue(dbRef, (snapshot) => {
-    groupedSent = {};
-    if (snapshot.exists()) {
-      snapshot.forEach((child) => {
-        const msg = child.val();
-        const rid = msg.receiverId || "UNKNOWN";
-        if (!groupedSent[rid]) {
-          groupedSent[rid] = { name: msg.receiverName || "Unknown", messages: [] };
-        }
-        groupedSent[rid].messages.push(msg);
-      });
+document.getElementById("createForm")?.addEventListener("submit", handleCreateId);
+document.getElementById("loginForm")?.addEventListener("submit", handleLoginId);
+document.getElementById("sendForm")?.addEventListener("submit", handleSendMessage);
+document.getElementById("logoutBtn")?.addEventListener("click", handleLogout);
+setupTabs();
+
+onAuthStateChanged(auth, async (user) => {
+  currentAuthUser = user;
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (!saved || !user) return;
+
+  try {
+    const parsed = JSON.parse(saved);
+    const snap = await get(ref(db, `users/${parsed.id}`));
+    if (snap.exists() && snap.val().uid === user.uid) {
+      enterApp(snap.val());
+    } else {
+      localStorage.removeItem(STORAGE_KEY);
     }
-    if (activeTab === "sent") renderPeerList();
-  });
-}
-
-function renderPeerList() {
-  const isSent = activeTab === "sent";
-  const groups = isSent ? groupedSent : groupedInbox;
-
-  inboxHeading.textContent = isSent ? "Receivers" : "Senders";
-  sendersList.replaceChildren();
-
-  const ids = Object.keys(groups);
-  if (ids.length === 0) {
-    const p = document.createElement("p");
-    p.className = "muted";
-    p.textContent = isSent ? "No sent messages yet." : "No messages yet.";
-    sendersList.appendChild(p);
-    return;
+  } catch {
+    localStorage.removeItem(STORAGE_KEY);
   }
-
-  ids.forEach((peerId) => {
-    const data = groups[peerId];
-    const div = document.createElement("div");
-    div.className = "sender-item";
-
-    const nameEl = document.createElement("div");
-    nameEl.className = "sender-name";
-    nameEl.textContent = data.name;
-
-    const idEl = document.createElement("div");
-    idEl.className = "sender-id";
-    idEl.textContent = `${peerId} (${data.messages.length})`;
-
-    div.append(nameEl, idEl);
-    div.addEventListener("click", () => openThread(peerId, isSent));
-    sendersList.appendChild(div);
-  });
-}
-
-function openThread(peerId, isSent) {
-  const groups = isSent ? groupedSent : groupedInbox;
-  const data = groups[peerId];
-  if (!data) return;
-
-  sendersList.classList.add("hidden");
-  messageViewer.classList.remove("hidden");
-  viewerSenderTitle.textContent = `${isSent ? "To" : "From"}: ${data.name} (${peerId})`;
-  viewerMessages.replaceChildren();
-
-  data.messages.forEach((m) => {
-    const bubble = document.createElement("div");
-    bubble.className = isSent ? "msg-bubble sent" : "msg-bubble";
-
-    const bodyEl = document.createElement("div");
-    bodyEl.textContent = m.text || "";
-
-    const timeEl = document.createElement("div");
-    timeEl.className = "msg-time";
-    timeEl.textContent = new Date(m.timestamp || Date.now()).toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit"
-    });
-
-    bubble.append(bodyEl, timeEl);
-    viewerMessages.appendChild(bubble);
-  });
-}
-
-function switchTab(tab) {
-  activeTab = tab;
-  tabInboxBtn.classList.toggle("active", tab === "inbox");
-  tabSentBtn.classList.toggle("active", tab === "sent");
-  messageViewer.classList.add("hidden");
-  sendersList.classList.remove("hidden");
-  renderPeerList();
-}
-
-tabInboxBtn.addEventListener("click", () => switchTab("inbox"));
-tabSentBtn.addEventListener("click", () => switchTab("sent"));
-
-toggleInboxBtn.addEventListener("click", () => {
-  inboxPanel.classList.toggle("hidden");
-  if (!inboxPanel.classList.contains("hidden")) renderPeerList();
-});
-
-closeViewerBtn.addEventListener("click", () => {
-  messageViewer.classList.add("hidden");
-  sendersList.classList.remove("hidden");
 });
