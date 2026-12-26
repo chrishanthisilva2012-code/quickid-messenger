@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuickID Messenger</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- SCREEN 1: SIGN IN / RETURN WITH ID -->
+  <div id="signin-screen" class="card">
+    <h1>Welcome</h1>
+    <p>Enter your name and country to get a new messaging ID.</p>
+
+    <label for="user-name">Your Name</label>
+    <input type="text" id="user-name" placeholder="e.g. Hirun" required />
+
+    <label for="user-country">Country</label>
+    <input type="text" id="user-country" placeholder="e.g. Sri Lanka" required />
+
+    <button id="signin-btn">Sign In (New ID)</button>
+
+    <hr class="divider" />
+
+    <p class="muted">Already have an ID from before?</p>
+    <label for="returning-id-input">Your Saved ID</label>
+    <input type="text" id="returning-id-input" placeholder="e.g. ID-4821" />
+    <button id="resume-id-btn" class="secondary-btn" type="button">Continue with Saved ID</button>
+
+    <p id="signin-error" class="error"></p>
+  </div>
+
+  <!-- MODAL: SHOW GENERATED ID -->
+  <div id="id-modal" class="modal hidden">
+    <div class="modal-content">
+      <h2>Your New ID is Ready!</h2>
+      <p>Please remember this ID. You will need it to send and receive messages:</p>
+      <div id="generated-id-display" class="id-badge">ID-0000</div>
+      <button id="copy-id-btn" class="secondary-btn" type="button">Copy ID</button>
+      <button id="continue-btn" type="button">Continue to Messenger</button>
+    </div>
+  </div>
+
+  <!-- SCREEN 2: MAIN MESSENGER -->
+  <div id="app-screen" class="app-layout hidden">
+    <!-- Left Sidebar Button / Drawer -->
+    <aside class="sidebar">
+      <button id="toggle-inbox-btn" class="inbox-toggle" type="button">Your Messages</button>
+
+      <div id="inbox-panel" class="inbox-panel hidden">
+        <div class="inbox-tabs">
+          <button id="tab-inbox-btn" class="tab-btn active" type="button">Inbox</button>
+          <button id="tab-sent-btn" class="tab-btn" type="button">Sent</button>
+        </div>
+
+        <h3 id="inbox-heading">Senders</h3>
+        <div id="senders-list" class="senders-list">
+          <p class="muted">No messages yet.</p>
+        </div>
+
+        <div id="message-viewer" class="message-viewer hidden">
+          <h4 id="viewer-sender-title">Messages</h4>
+          <div id="viewer-messages" class="viewer-messages"></div>
+          <button id="close-viewer-btn" class="secondary-btn small" type="button">Back</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Send Area -->
+    <main class="card main-panel">
+      <div class="top-bar">
+        <h2>Send a Message</h2>
+        <div class="top-actions">
+          <span id="logged-in-badge" class="badge"></span>
+          <button id="switch-user-btn" class="secondary-btn small inline-btn" type="button">Change ID</button>
+        </div>
+      </div>
+
+      <label for="my-id-input">Your ID</label>
+      <input type="text" id="my-id-input" placeholder="e.g. ID-4821" />
+
+      <label for="receiver-id-input">Receiver's ID</label>
+      <input type="text" id="receiver-id-input" placeholder="e.g. ID-9034" />
+
+      <label for="message-input">Message</label>
+      <textarea id="message-input" rows="4" placeholder="Type your message here..."></textarea>
+
+      <button id="send-btn" type="button">Send Message</button>
+      <p id="send-status" class="status"></p>
+    </main>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
