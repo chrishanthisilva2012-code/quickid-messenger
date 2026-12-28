@@ -147,7 +147,10 @@ function renderSendersList() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "sender-item";
-    btn.textContent = `${group.peerName} (${group.peerId}) · ${group.messages.length}`;
+    btn.innerHTML = `
+      <div><strong>${escapeHtml(group.peerName)}</strong></div>
+      <small>${escapeHtml(group.peerId)} · ${group.messages.length} msg</small>
+    `;
     btn.addEventListener("click", () => openConversation(group));
     sendersList.appendChild(btn);
   }
@@ -155,6 +158,7 @@ function renderSendersList() {
 
 function openConversation(group) {
   if (!messageViewer || !viewerSenderTitle || !viewerMessages) return;
+  const isSent = activeTab === "sent";
   viewerSenderTitle.textContent = `${group.peerName} (${group.peerId})`;
   viewerMessages.innerHTML = "";
 
@@ -162,7 +166,14 @@ function openConversation(group) {
     const div = document.createElement("div");
     div.className = "message-bubble";
     const timeStr = msg.timestamp ? new Date(msg.timestamp).toLocaleString() : "";
+    const label = isSent
+      ? `To: ${msg.toName || group.peerName} (${msg.toId || group.peerId})`
+      : `From: ${msg.fromName || group.peerName} (${msg.fromId || group.peerId})`;
+
     div.innerHTML = `
+      <div style="font-size: 0.8em; opacity: 0.85; margin-bottom: 4px;">
+        <strong>${escapeHtml(label)}</strong>
+      </div>
       <div>${escapeHtml(msg.text || "")}</div>
       <small>${escapeHtml(timeStr)}</small>
     `;
@@ -196,7 +207,7 @@ function enterApp(profile) {
   appScreen?.classList.remove("hidden");
 
   if (loggedInBadge) {
-    loggedInBadge.textContent = `${profile.name} · ${profile.id}`;
+    loggedInBadge.textContent = `${profile.name} (${profile.id})`;
   }
   if (myIdInput) {
     myIdInput.value = profile.id;
@@ -310,7 +321,7 @@ async function handleSendMessage() {
     await set(ref(db, `sentMessages/${currentUser.id}/${msgRef.key}`), payload);
 
     if (messageInput) messageInput.value = "";
-    setSendStatus(`Sent to ${receiverId}.`);
+    setSendStatus(`Sent to ${recipient.name} (${receiverId}).`);
   } catch (err) {
     setSendStatus(`Send failed: ${err.message}`, true);
   }
