@@ -89,7 +89,7 @@ function setError(msg) {
 function setSendStatus(msg, isError = false) {
   if (!sendStatus) return;
   sendStatus.textContent = msg || "";
-  sendStatus.style.color = isError ? "#e11d48" : "#0f766e";
+  sendStatus.style.color = isError ? "#fb7185" : "#34d399";
 }
 
 function escapeHtml(str) {
@@ -148,8 +148,8 @@ function renderSendersList() {
     btn.type = "button";
     btn.className = "sender-item";
     btn.innerHTML = `
-      <div><strong>${escapeHtml(group.peerName)}</strong></div>
-      <small>${escapeHtml(group.peerId)} · ${group.messages.length} msg</small>
+      <span class="sender-name">${escapeHtml(group.peerName)}</span>
+      <span class="sender-meta">${escapeHtml(group.peerId)} · ${group.messages.length} msg</span>
     `;
     btn.addEventListener("click", () => openConversation(group));
     sendersList.appendChild(btn);
@@ -159,7 +159,7 @@ function renderSendersList() {
 function openConversation(group) {
   if (!messageViewer || !viewerSenderTitle || !viewerMessages) return;
   const isSent = activeTab === "sent";
-  viewerSenderTitle.textContent = `${group.peerName} (${group.peerId})`;
+  viewerSenderTitle.textContent = `LINK // ${group.peerName} [${group.peerId}]`;
   viewerMessages.innerHTML = "";
 
   for (const msg of group.messages) {
@@ -167,15 +167,15 @@ function openConversation(group) {
     div.className = "message-bubble";
     const timeStr = msg.timestamp ? new Date(msg.timestamp).toLocaleString() : "";
     const label = isSent
-      ? `To: ${msg.toName || group.peerName} (${msg.toId || group.peerId})`
-      : `From: ${msg.fromName || group.peerName} (${msg.fromId || group.peerId})`;
+      ? `TX → ${msg.toName || group.peerName} (${msg.toId || group.peerId})`
+      : `RX ← ${msg.fromName || group.peerName} (${msg.fromId || group.peerId})`;
 
     div.innerHTML = `
-      <div style="font-size: 0.8em; opacity: 0.85; margin-bottom: 4px;">
-        <strong>${escapeHtml(label)}</strong>
+      <div class="msg-header">
+        <span>${escapeHtml(label)}</span>
       </div>
-      <div>${escapeHtml(msg.text || "")}</div>
-      <small>${escapeHtml(timeStr)}</small>
+      <div class="msg-text">${escapeHtml(msg.text || "")}</div>
+      <small class="msg-time">${escapeHtml(timeStr)}</small>
     `;
     viewerMessages.appendChild(div);
   }
